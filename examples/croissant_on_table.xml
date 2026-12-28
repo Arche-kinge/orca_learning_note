@@ -1,0 +1,103 @@
+<mujoco model="croissant_on_table">
+  <!--
+    示例场景：一张桌子、一个可颂、一扇带铰链的门。
+    它把笔记里讲到的 MJCF 区块放在同一个文件里：
+    compiler、option、asset、default、worldbody、body、joint、geom、site、
+    camera、light、contact、actuator、sensor、keyframe。
+    运行方法见 py/simulate_mjcf.py。
+  -->
+
+  <!-- 编译选项：XML 里的角度用「度」；写了 range 就自动启用限位 -->
+  <compiler angle="degree" autolimits="true"/>
+
+  <!-- 全局物理选项：时间步长 2 毫秒 -->
+  <option timestep="0.002" integrator="implicitfast"/>
+
+  <asset>
+    <!-- 程序生成的棋盘格纹理，不读取文件 -->
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.15 0.2"
+             width="512" height="512"/>
+    <material name="floor_mat" texture="grid" texrepeat="8 8" texuniform="true"/>
+    <material name="wood" rgba="0.55 0.35 0.18 1"/>
+    <material name="bread" rgba="0.85 0.6 0.3 1"/>
+  </asset>
+
+  <!-- 默认值类：所有参与碰撞的 geom 共用同一组接触参数 -->
+  <default>
+    <default class="collision">
+      <geom condim="3" friction="0.6 0.005 0.0" solref="0.005 1" solimp="0.95 0.99 0.001"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light name="top" pos="0 0 3" dir="0 0 -1" diffuse="1 1 1" castshadow="true"/>
+    <!-- 相机位置固定，始终朝向可颂 -->
+    <camera name="overview" pos="1.8 -1.8 1.4" mode="targetbody" target="croissant" fovy="45"/>
+
+    <!-- 地面：直接放在 worldbody 下，所以是静止的 -->
+    <geom name="floor" type="plane" size="5 5 0.1" material="floor_mat"/>
+
+    <!-- 桌子：没有关节，所以是静止的刚体 -->
+    <body name="table" pos="0 0 0">
+      <geom name="table_top" class="collision" type="box" size="0.5 0.4 0.025" pos="0 0 0.725"
+            material="wood"/>
+      <geom name="table_leg_1" type="cylinder" size="0.025 0.35" pos="0.45 0.35 0.35" material="wood"/>
+      <geom name="table_leg_2" type="cylinder" size="0.025 0.35" pos="-0.45 0.35 0.35" material="wood"/>
+      <geom name="table_leg_3" type="cylinder" size="0.025 0.35" pos="0.45 -0.35 0.35" material="wood"/>
+      <geom name="table_leg_4" type="cylinder" size="0.025 0.35" pos="-0.45 -0.35 0.35" material="wood"/>
+    </body>
+
+    <!--
+      可颂：带自由关节，可以自由移动和旋转。
+      外观上是一个整体，物理上用三个椭球碰撞体拼成，和 OrcaLab 资产里 phy 下有多个碰撞体是同一个思路。
+      面包的密度远小于金属，所以这里用 300 kg/m³。
+    -->
+    <body name="croissant" pos="0 0 0.85">
+      <freejoint/>
+      <geom name="croissant_phy_1" class="collision" type="ellipsoid" size="0.06 0.03 0.025"
+            pos="0 0.03 0" euler="0 0 30" density="300" material="bread"/>
+      <geom name="croissant_phy_2" class="collision" type="ellipsoid" size="0.05 0.03 0.025"
+            pos="0.07 -0.01 0" euler="0 0 70" density="300" material="bread"/>
+      <geom name="croissant_phy_3" class="collision" type="ellipsoid" size="0.05 0.03 0.025"
+            pos="-0.07 -0.01 0" euler="0 0 -70" density="300" material="bread"/>
+      <!-- 标记点：覆盖整个可颂的区域，供 touch 传感器使用 -->
+      <site name="grasp_zone" type="ellipsoid" size="0.12 0.06 0.035" rgba="1 0 0 0.3"/>
+      <!-- 标记点：一个抓取位置 -->
+      <site name="grasp_point" type="sphere" size="0.005" pos="0 0.03 0.03" rgba="1 0 0 1"/>
+    </body>
+
+    <!-- 门：一个绕竖直轴转动的铰链关节 -->
+    <body name="door" pos="1.2 0 0">
+      <joint name="door_hinge" type="hinge" axis="0 0 1" range="-90 0" damping="1"/>
+      <geom name="door_panel" class="collision" type="box" size="0.2 0.02 0.5" pos="0.2 0 0.5"
+            mass="2" material="wood"/>
+      <site name="door_handle" type="sphere" size="0.01" pos="0.38 0 0.5" rgba="0 1 0 1"/>
+    </body>
+  </worldbody>
+
+  <!-- 排除一对碰撞。这里门和桌子相距很远，本来就不会碰到，只用来演示写法 -->
+  <contact>
+    <exclude body1="door" body2="table"/>
+  </contact>
+
+  <!--
+    位置执行器：把门拉到 ctrl 指定的角度。
+    注意 ctrl 的单位是弧度，和 compiler 里的 degree 无关，所以这里是 -1.5708 到 0。
+  -->
+  <actuator>
+    <position name="door_motor" joint="door_hinge" kp="20" kv="5" ctrlrange="-1.5708 0"/>
+  </actuator>
+
+  <sensor>
+    <jointpos name="door_angle" joint="door_hinge"/>
+    <jointvel name="door_angular_speed" joint="door_hinge" noise="0.01"/>
+    <framepos name="croissant_pos" objtype="body" objname="croissant"/>
+    <framequat name="croissant_quat" objtype="body" objname="croissant"/>
+    <touch name="grasp_touch" site="grasp_zone"/>
+  </sensor>
+
+  <!-- 关键帧：初始状态。qpos 的前 7 个数是可颂的位置和四元数，最后 1 个是门的角度 -->
+  <keyframe>
+    <key name="start" qpos="0 0 0.85 1 0 0 0 0" ctrl="0"/>
+  </keyframe>
+</mujoco>
